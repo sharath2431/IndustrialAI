@@ -129,6 +129,8 @@ This stage runs the existing Stage 2 YOLO bottle detector and Stage 3 AI4I rando
   - Maintenance model: `predictive_maintenance/models/ai4i_random_forest.joblib`
   - Saved thresholds: `examples/evaluation.json` and `predictive_maintenance/results/baseline_metrics.json`
 
+The two trained model files are **not included in Git**. A clean checkout needs them before the API can start: create the bottle detector by following the licensed MVTec preparation/training steps above, and create the maintenance model with `.venv/bin/python predictive_maintenance/train_baseline.py` after obtaining the AI4I CSV described in [`predictive_maintenance/README.md`](predictive_maintenance/README.md). The MVTec images, AI4I CSV, YOLO base checkpoint, trained `.pt`/`.joblib` weights, local uploads, and database files are excluded from Git. The repository includes metrics, code, the synthetic production sample CSV, and manual test evidence only. Do not redistribute MVTec images or weights unless their license permits it; the walkthrough's bottle test image comes from MVTec AD (CC BY-NC-SA 4.0).
+
 The API also accepts `BOTTLE_MODEL_PATH`, `MAINTENANCE_MODEL_PATH`, `DATABASE_URL`, and `UPLOAD_DIR` environment overrides. Do not put database passwords, API keys, or other secrets in Git. Dataset files, trained weights, uploads, local PostgreSQL data, and the local Postgres.app copy are ignored by Git.
 
 ### Start locally on macOS
@@ -199,7 +201,12 @@ For isolated Stage 6 browser work, `stage4_app/frontend/vite.stage6.config.ts` s
 
 Stage 7 begins with a localhost-only Docker Compose deployment and disposable cross-stage regression checks. Compose binds the web/API ports to loopback, uses a named PostgreSQL volume, and requires model files already present locally; model weights are excluded from the build context and Git. The app creates or compatibly updates its schema at startup. This prototype does not yet include authenticated users, TLS, backups, or production hosting configuration. Never reuse a production database or credentials for this local stack.
 
-To prepare a fresh local stack, copy `.env.example` to `.env`, replace `POSTGRES_PASSWORD` with a new 64-character hexadecimal secret, and verify both model paths point to the intended local model files. Start and inspect it with:
+To run from a clean checkout, first provide these local files at the paths configured in `.env.example`:
+
+- `runs/detect/runs/bottle_v1/weights/best.pt` — trained bottle detector. Follow the MVTec setup and YOLO training instructions earlier in this README; obtain the data and checkpoint from their permitted sources.
+- `predictive_maintenance/models/ai4i_random_forest.joblib` — generated with `.venv/bin/python predictive_maintenance/train_baseline.py` after obtaining the AI4I CSV. See the linked dataset and training notes above.
+
+Then copy `.env.example` to `.env`, replace `POSTGRES_PASSWORD` with a new 64-character hexadecimal secret, and adjust both model paths if your files are elsewhere. The app will not start without these files. Build and start the isolated local stack with:
 
 ```sh
 docker compose config
