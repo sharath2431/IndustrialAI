@@ -1,0 +1,15 @@
+path: ../../data/body_surface/Plastic Shampoo Bottle Dataset
+train: train/images
+val: valid/images
+test: test/images
+names:
+  0: adhesion_marg
+  1: adhesion_unacc
+  2: dent_marg
+  3: dent_unacc
+  4: pob_marg
+  5: pob_unacc
+  6: scuff_marg
+  7: scuff_unacc
+  8: tear_marg
+  9: tear_unacc

@@ -27,8 +27,12 @@ UPLOAD_DIR = Path(os.getenv("UPLOAD_DIR", BACKEND_DIR / "uploads"))
 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 DATABASE_URL = os.getenv("DATABASE_URL", "postgresql+psycopg://localhost:5432/industrialai")
 QUALITY_MODEL_PATH = Path(os.getenv("BOTTLE_MODEL_PATH", ROOT / "runs/detect/runs/bottle_v1/weights/best.pt"))
+BODY_MODEL_PATH = Path(os.getenv("BOTTLE_BODY_MODEL_PATH", ROOT / "runs/detect/runs/body_inspection_v2/weights/best.pt"))
+CAP_MODEL_PATH = Path(os.getenv("BOTTLE_CAP_MODEL_PATH", ROOT / "runs/detect/runs/cap_inspection_v2/weights/best.pt"))
 MAINT_MODEL_PATH = Path(os.getenv("MAINTENANCE_MODEL_PATH", ROOT / "predictive_maintenance/models/ai4i_random_forest.joblib"))
 QUALITY_EVAL_PATH = ROOT / "examples/evaluation.json"
+BODY_EVAL_PATH = ROOT / "examples/body_evaluation.json"
+CAP_EVAL_PATH = ROOT / "examples/cap_evaluation.json"
 MAINT_METRICS_PATH = ROOT / "predictive_maintenance/results/baseline_metrics.json"
 MAX_UPLOAD_BYTES = 12 * 1024 * 1024
 SAMPLE_PRODUCTION_PATH = ROOT / "stage4_app" / "sample_data" / "production_shifts.csv"
@@ -223,8 +227,12 @@ def ensure_database_schema() -> None:
 app = FastAPI(title="IndustrialAI Local API", version="1.0.0", description="Human-review prototypes using the saved Stage 2 and Stage 3 models. Predictions are not confirmed defects/failures.")
 app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"], allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
 quality_model: YOLO | None = None
+body_model: YOLO | None = None
+cap_model: YOLO | None = None
 maintenance_model: Any = None
 quality_threshold = 0.15831078588962555
+body_threshold = 0.25
+cap_threshold = 0.25
 maintenance_threshold = 0.42853530125009315
 
 
@@ -240,12 +248,30 @@ def row_out(row: PredictionRun) -> PredictionOut:
 
 @app.on_event("startup")
 def startup():
-    global quality_model, maintenance_model, quality_threshold, maintenance_threshold
+    global quality_model, body_model, cap_model, maintenance_model, quality_threshold, body_threshold, cap_threshold, maintenance_threshold
     if not QUALITY_MODEL_PATH.exists():
         raise RuntimeError(f"Bottle model not found: {QUALITY_MODEL_PATH}")
     if not MAINT_MODEL_PATH.exists():
         raise RuntimeError(f"Maintenance model not found: {MAINT_MODEL_PATH}")
     quality_model = YOLO(str(QUALITY_MODEL_PATH))
+    # The body detector is optional until the new dataset has been trained and evaluated.
+    for view, model_path, evaluation_path in (
+        ("body", BODY_MODEL_PATH, BODY_EVAL_PATH),
+        ("cap", CAP_MODEL_PATH, CAP_EVAL_PATH),
+    ):
+        if model_path.is_file() and evaluation_path.is_file():
+            evaluation = json.loads(evaluation_path.read_text())
+            if evaluation.get("inspection_view") != view or evaluation.get("test_split") != "test":
+                continue
+            if evaluation.get("deployment_ready") is not True or evaluation.get("confidence_threshold") is None:
+                continue
+            threshold = float(evaluation["confidence_threshold"])
+            if not 0 < threshold < 1:
+                continue
+            if view == "body":
+                body_model, body_threshold = YOLO(str(model_path)), threshold
+            else:
+                cap_model, cap_threshold = YOLO(str(model_path)), threshold
     maintenance_model = joblib.load(MAINT_MODEL_PATH)
     if QUALITY_EVAL_PATH.exists():
         quality_threshold = float(json.loads(QUALITY_EVAL_PATH.read_text())["confidence_threshold"])
@@ -256,12 +282,17 @@ def startup():
 @app.get("/health")
 def health(db: Session = Depends(get_db)):
     db.execute(text("SELECT 1"))
-    return {"status": "ok", "database": "connected", "quality_model": quality_model is not None, "maintenance_model": maintenance_model is not None}
+    views = ["bottom"] if quality_model is not None else []
+    if body_model is not None: views.append("body")
+    if cap_model is not None: views.append("cap")
+    return {"status": "ok", "database": "connected", "quality_model": quality_model is not None, "body_model": body_model is not None, "cap_model": cap_model is not None, "maintenance_model": maintenance_model is not None, "inspection_views": views}
 
 @app.post("/api/quality/predict", response_model=PredictionOut, tags=["Quality Inspection"])
-async def quality_predict(file: UploadFile = File(..., description="JPG, PNG, or WebP bottle image"), db: Session = Depends(get_db)):
-    if not quality_model:
-        raise HTTPException(503, "Bottle model is not loaded")
+async def quality_predict(file: UploadFile = File(..., description="JPG, PNG, or WebP bottle image"), db: Session = Depends(get_db), view: Literal["bottom", "body", "cap"] = "bottom"):
+    model = {"bottom": quality_model, "body": body_model, "cap": cap_model}[view]
+    threshold = {"bottom": quality_threshold, "body": body_threshold, "cap": cap_threshold}[view]
+    if model is None:
+        raise HTTPException(503, f"Bottle-{view} inspection is not ready. Train and evaluate its view-specific model first.")
     allowed = {"image/jpeg", "image/png", "image/webp"}
     if file.content_type not in allowed:
         raise HTTPException(400, "Upload a JPG, PNG, or WebP image")
@@ -280,16 +311,21 @@ async def quality_predict(file: UploadFile = File(..., description="JPG, PNG, or
     saved_path = UPLOAD_DIR / f"{uuid.uuid4().hex}{ext}"
     saved_path.write_bytes(blob)
     try:
-        prediction = quality_model.predict(source=image, conf=quality_threshold, imgsz=640, device="cpu", verbose=False)[0]
+        prediction = model.predict(source=image, conf=threshold, imgsz=640, device="cpu", verbose=False)[0]
         detections = []
         if prediction.boxes is not None:
             for box in prediction.boxes:
                 x1, y1, x2, y2 = [float(v) for v in box.xyxy[0].tolist()]
                 confidence = float(box.conf[0])
-                detections.append({"label": "defect", "confidence": confidence, "box_xyxy": [x1, y1, x2, y2]})
+                box_classes = getattr(box, "cls", None)
+                class_id = int(box_classes[0]) if box_classes is not None else 0
+                names_value = getattr(model, "names", {})
+                names = names_value if isinstance(names_value, dict) else dict(enumerate(names_value))
+                detections.append({"label": str(names.get(class_id, "defect")) if view != "bottom" else "defect", "confidence": confidence, "box_xyxy": [x1, y1, x2, y2]})
         flagged = bool(detections)
-        outcome = {"flagged": flagged, "status": "possible_defect" if flagged else "no_defect_detected", "confidence_threshold": quality_threshold, "detections": detections, "image_width": width, "image_height": height, "notice": "Prediction only; a human must confirm whether this is a defect."}
-        row = PredictionRun(kind="quality", input_payload={"filename": Path(file.filename or "bottle-image").name, "content_type": file.content_type, "image_width": width, "image_height": height}, outcome=outcome, review_status="pending", image_path=str(saved_path))
+        notice = {"bottom": "Bottle-bottom prediction only; this model was trained on bottle-bottom images. Human review required.", "body": "Bottle-body surface prediction; product and camera differences may change performance. Human review required.", "cap": "Bottle-cap prediction; cap style, material, lighting, and camera differences may change performance. Human review required."}[view]
+        outcome = {"flagged": flagged, "status": "possible_defect" if flagged else "no_defect_detected", "inspection_view": view, "confidence_threshold": threshold, "detections": detections, "image_width": width, "image_height": height, "notice": notice}
+        row = PredictionRun(kind="quality", input_payload={"filename": Path(file.filename or "bottle-image").name, "content_type": file.content_type, "inspection_view": view, "image_width": width, "image_height": height}, outcome=outcome, review_status="pending", image_path=str(saved_path))
         db.add(row); db.commit(); db.refresh(row)
         return row_out(row)
     except HTTPException:

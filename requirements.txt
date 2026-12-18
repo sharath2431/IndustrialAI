@@ -2,5 +2,6 @@ ultralytics>=8.3,<9
 opencv-python>=4.10,<5
 scikit-learn>=1.5,<2
 PyYAML>=6,<7
-torch==2.5.1
-torchvision==0.20.1
+# PyTorch 2.6 fixes an MPS backward-pass contiguity issue seen in 2.5.1.
+torch==2.6.0
+torchvision==0.21.0

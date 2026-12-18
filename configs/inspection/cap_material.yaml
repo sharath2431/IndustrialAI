@@ -1,0 +1,9 @@
+# Build a separate split with representative, close-up attached cap photos.
+# Use both material labels on each data split and hold out entire photo sessions.
+path: ../../data/cap_material
+train: train/images
+val: valid/images
+test: test/images
+names:
+  0: plastic_cap
+  1: metal_cap

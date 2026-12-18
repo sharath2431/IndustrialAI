@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState } from 'react'
 
 type Kind = 'quality' | 'maintenance'
+type InspectionView = 'bottom' | 'body' | 'cap'
 type Run = {
   id: number; kind: Kind; created_at: string; input: Record<string, unknown>;
-  result: { flagged: boolean; status: string; confidence_threshold?: number; detections?: { label: string; confidence: number; box_xyxy: number[] }[]; image_width?: number; image_height?: number; model_score?: number; validation_threshold?: number; notice: string }
+  result: { flagged: boolean; status: string; inspection_view?: InspectionView; confidence_threshold?: number; detections?: { label: string; confidence: number; box_xyxy: number[] }[]; image_width?: number; image_height?: number; model_score?: number; validation_threshold?: number; notice: string }
   review_status: 'pending' | 'reviewed'; image_url: string | null
 }
 type ProductionRecord = {
@@ -74,6 +75,7 @@ function App() {
   const [historyBusy, setHistoryBusy] = useState(false)
   const [historyError, setHistoryError] = useState('')
   const [apiOnline, setApiOnline] = useState(false)
+  const [inspectionViews, setInspectionViews] = useState<InspectionView[]>(['bottom'])
 
   async function loadHistory() {
     setHistoryBusy(true); setHistoryError('')
@@ -81,7 +83,7 @@ function App() {
     finally { setHistoryBusy(false) }
   }
   useEffect(() => {
-    request<{ status: string }>('/health').then(() => setApiOnline(true)).catch(() => setApiOnline(false))
+    request<{ status: string; inspection_views?: InspectionView[] }>('/health').then(health => { setApiOnline(true); setInspectionViews(health.inspection_views?.length ? health.inspection_views : ['bottom']) }).catch(() => setApiOnline(false))
     void loadHistory()
   }, [])
   const pending = useMemo(() => runs.filter(r => r.review_status === 'pending').length, [runs])
@@ -103,7 +105,7 @@ function App() {
     <main className="main">
       <header className="topbar"><div><div className="crumb">INDUSTRIALAI <span>/</span> {page === 'quality' ? 'QUALITY INSPECTION' : page === 'maintenance' ? 'PREDICTIVE MAINTENANCE' : page === 'history' ? 'REVIEW HISTORY' : page === 'advisor' ? 'DIGITAL CONSULTING' : 'BUSINESS INTELLIGENCE'}</div><h1>{page === 'quality' ? 'Quality inspection' : page === 'maintenance' ? 'Predictive maintenance' : page === 'history' ? 'Review history' : page === 'advisor' ? 'Digital advisor' : 'Business intelligence'}</h1></div><div className="topbar-right"><span className={`api-state ${apiOnline ? '' : 'offline'}`}><i />{apiOnline ? 'API connected' : 'API unavailable'}</span><div className="avatar">SC</div></div></header>
       <div className="content">
-        {page === 'quality' && <QualityScreen onRun={async () => { await refreshHistory() }} />}
+        {page === 'quality' && <QualityScreen inspectionViews={inspectionViews} onRun={async () => { await refreshHistory() }} />}
         {page === 'maintenance' && <MaintenanceScreen onRun={async () => { await refreshHistory() }} />}
         {page === 'history' && <HistoryScreen runs={runs} loading={historyBusy} error={historyError} onRefresh={refreshHistory} onReview={async id => { await request<Run>(`/api/runs/${id}/review`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ review_status: 'reviewed' }) }); await refreshHistory() }} />}
         {page === 'analytics' && <AnalyticsScreen />}
@@ -113,33 +115,42 @@ function App() {
     </main>
   </div>
 }
-function QualityScreen({ onRun }: { onRun: (r: Run) => Promise<void> }) {
+function QualityScreen({ onRun, inspectionViews }: { onRun: (r: Run) => Promise<void>; inspectionViews: InspectionView[] }) {
   const [file, setFile] = useState<File | null>(null), [preview, setPreview] = useState(''), [busy, setBusy] = useState(false), [error, setError] = useState(''), [run, setRun] = useState<Run | null>(null)
+  const [view, setView] = useState<InspectionView>('bottom')
   useEffect(() => { if (!file) { setPreview(''); return } const url = URL.createObjectURL(file); setPreview(url); return () => URL.revokeObjectURL(url) }, [file])
   async function submit(e: React.FormEvent) {
     e.preventDefault(); setError(''); setRun(null)
+    if (!inspectionViews.includes(view)) { setError(`Bottle-${view} model is not available. The project does not run an untrained model.`); return }
     if (!file) { setError('Choose a bottle image first.'); return }
     if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) { setError('Use a JPG, PNG, or WebP image.'); return }
     if (file.size > 12 * 1024 * 1024) { setError('Image must be 12 MB or smaller.'); return }
     setBusy(true)
-    try { const body = new FormData(); body.append('file', file); const result = await request<Run>('/api/quality/predict', { method: 'POST', body }); setRun(result); await onRun(result) }
+    try { const body = new FormData(); body.append('file', file); const result = await request<Run>(`/api/quality/predict?view=${view}`, { method: 'POST', body }); setRun(result); await onRun(result) }
     catch (e) { setError(e instanceof Error ? e.message : 'Prediction failed. Check that the backend is running.') }
     finally { setBusy(false) }
   }
   const dims = run?.result.image_width && run.result.image_height ? { width: Math.min(560, 520 * run.result.image_width / run.result.image_height), aspectRatio: `${run.result.image_width} / ${run.result.image_height}` } : undefined
   return <div className="screen-grid">
-    <section className="card form-card"><div className="section-head"><div><span className="eyebrow">VISION MODEL · YOLO</span><h2>Inspect a bottle</h2><p>Upload an image to locate visible defects.</p></div><div className="round-icon purple"><Icon name="quality"/></div></div>
+    <section className="card form-card"><div className="section-head"><div><span className="eyebrow">VISION MODEL · YOLO</span><h2>Inspect a bottle</h2><p>Choose the view that matches your photo.</p></div><div className="round-icon purple"><Icon name="quality"/></div></div>
       <form onSubmit={submit}>
+        <label className="field-label" htmlFor="inspection-view">Inspection view <span>Only use the matching camera angle</span></label>
+        <select id="inspection-view" value={view} onChange={e => { setView(e.target.value as InspectionView); setRun(null); setError('') }}>
+          <option value="bottom">Bottle bottom · v1 model</option>
+          <option value="body" disabled={!inspectionViews.includes('body')}>Bottle body · {inspectionViews.includes('body') ? 'model available' : 'training and evaluation required'}</option>
+          <option value="cap" disabled={!inspectionViews.includes('cap')}>Bottle cap · condition / plastic vs metal · {inspectionViews.includes('cap') ? 'model available' : 'training and evaluation required'}</option>
+        </select>
+        <div className="threshold-note"><span className="note-icon">i</span><p>{view === 'bottom' ? <>The installed model was trained on bottle-bottom images. It does not inspect the cap or side body.</> : view === 'body' ? <>Body inspection needs its own trained model and held-out evaluation. Matching the camera view and bottle type matters.</> : <>Cap defect and plastic-versus-metal checks need close-up labeled cap images and a separate evaluated model. They are not available in the current app yet.</>}</p></div>
         <label className="upload-zone" htmlFor="bottle-file"><div className="upload-icon"><Icon name="upload"/></div><b>Choose an image to inspect</b><span>JPG, PNG or WebP · Up to 12 MB</span><input id="bottle-file" type="file" accept="image/jpeg,image/png,image/webp" onChange={e => { setFile(e.target.files?.[0] ?? null); setRun(null); setError('') }} /><strong className="file-button">Browse files</strong>{file && <small className="selected-file">{file.name} · {(file.size / 1024).toFixed(0)} KB</small>}</label>
         {error && <div role="alert" className="message error">{error}</div>}
-        <button className="primary-button full" type="submit" disabled={busy}>{busy ? <><span className="spinner"/> Inspecting image…</> : <>Run inspection <Icon name="arrow"/></>}</button>
+        <button className="primary-button full" type="submit" disabled={busy || !inspectionViews.includes(view)}>{busy ? <><span className="spinner"/> Inspecting image…</> : <>Run inspection <Icon name="arrow"/></>}</button>
       </form>
-      <div className="threshold-note"><span className="note-icon">i</span><p>Using the saved Stage 2 model and its validation threshold <b>0.1583</b>. Results are suggestions for a human inspector.</p></div>
+      <div className="threshold-note"><span className="note-icon">i</span><p>{view === 'bottom' && <>Using the saved Stage 2 model and its validation threshold <b>0.1583</b>. Results are suggestions for a human inspector.</>}{view !== 'bottom' && (inspectionViews.includes(view) ? <>Using a separate, evaluated {view} model. Results still require human review.</> : <>This {view} model is not installed yet. Add view-specific training images, train it, and evaluate it before enabling this option.</>)}</p></div>
     </section>
     <section className="card result-card"><div className="section-head"><div><span className="eyebrow">INSPECTION RESULT</span><h2>Image analysis</h2></div>{run && <Badge flagged={run.result.flagged} kind="quality"/>}</div>
       {!run ? <div className="empty-result"><div className="empty-illustration"><div className="bottle-shape"><i/><i/></div><span className="scan-line"/></div><b>Results will appear here</b><p>Upload a bottle photo to see the model output and any detected regions.</p></div> : <div className="result-body">
-        <div className="image-frame" style={dims}><img src={preview} alt="Bottle submitted for quality inspection" />{run.result.image_width && run.result.image_height && <svg className="detection-layer" viewBox={`0 0 ${run.result.image_width} ${run.result.image_height}`} preserveAspectRatio="none">{run.result.detections?.map((d, i) => <g key={i}><rect x={d.box_xyxy[0]} y={d.box_xyxy[1]} width={d.box_xyxy[2]-d.box_xyxy[0]} height={d.box_xyxy[3]-d.box_xyxy[1]} fill="rgba(237,112,72,.14)" stroke="#ed7048" strokeWidth={Math.max(run.result.image_width! / 330, 2)} /><rect x={d.box_xyxy[0]} y={Math.max(0,d.box_xyxy[1]-30)} width="130" height="30" fill="#ed7048"/><text x={d.box_xyxy[0]+8} y={Math.max(20,d.box_xyxy[1]-9)} fill="white" fontSize="21" fontWeight="600">Defect {(d.confidence*100).toFixed(1)}%</text></g>)}</svg>}</div>
-        <div className="result-details"><div><span className="eyebrow">MODEL OUTPUT</span><h3>{run.result.flagged ? 'Possible defect detected' : 'No defect detected'}</h3><p>{run.result.notice}</p></div><div className="detection-list">{run.result.detections?.length ? run.result.detections.map((d,i)=><div className="detection-row" key={i}><span><i className="detection-dot"/>Defect region {i+1}</span><b>{(d.confidence*100).toFixed(1)}% confidence</b></div>) : <div className="detection-row"><span><i className="detection-dot clear"/>No regions above threshold</span><b>Threshold {(run.result.confidence_threshold! * 100).toFixed(1)}%</b></div>}</div><div className="saved-tag"><Icon name="check"/> Saved to review history · Run #{run.id}</div></div>
+        <div className="image-frame" style={dims}><img src={preview} alt="Bottle submitted for quality inspection" />{run.result.image_width && run.result.image_height && <svg className="detection-layer" viewBox={`0 0 ${run.result.image_width} ${run.result.image_height}`} preserveAspectRatio="none">{run.result.detections?.map((d, i) => <g key={i}><rect x={d.box_xyxy[0]} y={d.box_xyxy[1]} width={d.box_xyxy[2]-d.box_xyxy[0]} height={d.box_xyxy[3]-d.box_xyxy[1]} fill="rgba(237,112,72,.14)" stroke="#ed7048" strokeWidth={Math.max(run.result.image_width! / 330, 2)} /><rect x={d.box_xyxy[0]} y={Math.max(0,d.box_xyxy[1]-30)} width="180" height="30" fill="#ed7048"/><text x={d.box_xyxy[0]+8} y={Math.max(20,d.box_xyxy[1]-9)} fill="white" fontSize="21" fontWeight="600">{d.label} {(d.confidence*100).toFixed(1)}%</text></g>)}</svg>}</div>
+        <div className="result-details"><div><span className="eyebrow">MODEL OUTPUT</span><h3>{run.result.flagged ? 'Possible defect detected' : 'No defect detected'}</h3><p>{run.result.notice}</p></div><div className="detection-list">{run.result.detections?.length ? run.result.detections.map((d,i)=><div className="detection-row" key={i}><span><i className="detection-dot"/>{d.label} · region {i+1}</span><b>{(d.confidence*100).toFixed(1)}% confidence</b></div>) : <div className="detection-row"><span><i className="detection-dot clear"/>No regions above threshold</span><b>Threshold {(run.result.confidence_threshold! * 100).toFixed(1)}%</b></div>}</div><div className="saved-tag"><Icon name="check"/> Saved to review history · Run #{run.id}</div></div>
       </div>}
     </section>
   </div>

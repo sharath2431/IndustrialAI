@@ -1,0 +1,8 @@
+path: ../../data/cap_presence_yolo
+train: train/images
+val: valid/images
+test: test/images
+names:
+  0: cap_present
+  1: cap_missing
+  2: wrong_bottle

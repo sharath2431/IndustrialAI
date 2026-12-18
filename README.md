@@ -133,6 +133,12 @@ The two trained model files are **not included in Git**. A clean checkout needs 
 
 The API also accepts `BOTTLE_MODEL_PATH`, `MAINTENANCE_MODEL_PATH`, `DATABASE_URL`, and `UPLOAD_DIR` environment overrides. Do not put database passwords, API keys, or other secrets in Git. Dataset files, trained weights, uploads, local PostgreSQL data, and the local Postgres.app copy are ignored by Git.
 
+#### Bottle-bottom, body, and cap scope
+
+The installed Stage 2 detector is a **bottle-bottom-only** model. It does not inspect the side wall or the cap. The Quality Inspection screen makes the camera view explicit and supports separate bottom, body, and cap model slots; body and cap stay unavailable until their own weights and matching held-out evaluation reports are installed. The app must not treat one view's prediction as another view's result. Each run analyzes one selected camera view; the app does not combine all views into a single full-bottle result.
+
+The body training data, attribution, M1 training workflow, evaluation gate, and current limits are documented in [`docs/inspection-v2-data.md`](docs/inspection-v2-data.md). The available body dataset has no clean-bottle examples, so its decision threshold cannot be safely evaluated and the body model stays disabled. Cap material classification is also **not complete**: the available public dataset is very small and mismatched to factory photos, and its download was blocked. A cap model trained on close-up attached-cap photos labeled plastic or metal is still needed. Do not describe the current app as detecting the whole bottle until matching body and cap models have passed held-out evaluation on representative camera images.
+
 ### Start locally on macOS
 
 Open three VS Code terminal tabs from the project root (`industrialai-stage1`). The first script initializes a local database the first time and starts PostgreSQL on `127.0.0.1:5432`:
