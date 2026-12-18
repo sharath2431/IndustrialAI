@@ -99,7 +99,7 @@ examples/                 results and approved demo materials
 
 ## Current baseline results
 
-The 20-epoch CPU baseline completed on the bottle split. `scripts/evaluate.py` chooses the confidence threshold by maximum image-level F1 on validation, then evaluates the frozen threshold on the held-out test split. The selected threshold was 0.1583. Test image-level results: 9/12 defective images flagged, 3 missed, and 0/46 good images falsely flagged. At box IoU >= 0.50, test precision was 0.375 and recall was 0.500, so localization remains weak. This is a student demo, not production-ready; inspectors must review every alert. Full metrics and limitations are in [`examples/results.md`](examples/results.md).
+The 20-epoch CPU baseline completed on the bottle split. `scripts/evaluate.py` chooses the confidence threshold by maximum image-level F1 on validation, then evaluates the frozen threshold on the held-out test split. The selected threshold was 0.1583. Test image-level results: 9/12 defective images flagged, 3 missed, and 0/46 good images falsely flagged. At box IoU >= 0.50, test precision was 0.375 and recall was 0.500, so localization remains weak. **Known v1 limitation:** during the Stage 7 browser check, `test__broken_small__009.png` (labeled as a broken-small defect) returned “No defect detected.” Review this miss, related failures, and small-defect coverage as a v2 starting point. The app is a local portfolio demo: it is not publicly deployed or ready for factory use. Inspectors must review every alert. Full metrics and limitations are in [`examples/results.md`](examples/results.md).
 
 ## Run the demo on one image
 
