@@ -19,6 +19,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from sqlalchemy import Boolean, Date, DateTime, Float, Integer, JSON, String, create_engine, inspect, select, text
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
 from ultralytics import YOLO
+from .advisor import ASSESSMENT, build_recommendation, calculate_roi
 
 ROOT = Path(__file__).resolve().parents[3]
 BACKEND_DIR = Path(__file__).resolve().parents[1]
@@ -137,6 +138,25 @@ class ProductionRecordOut(BaseModel):
     quality_pct: float | None
     oee_pct: float | None
     created_at: datetime
+
+class ROIInput(BaseModel):
+    model_config = ConfigDict(allow_inf_nan=False)
+    start: date
+    end: date
+    source: Literal["entered", "sample"] = "entered"
+    line_name: str | None = None
+    product_name: str | None = None
+    recovered_minutes_per_shift: float = Field(gt=0, le=1440)
+    comparable_shifts_per_month: float = Field(gt=0, le=10000)
+    value_per_recovered_hour: float = Field(ge=0, le=10_000_000)
+    one_time_cost: float = Field(ge=0, le=100_000_000)
+    monthly_running_cost: float = Field(ge=0, le=10_000_000)
+
+    @model_validator(mode="after")
+    def dates_are_ordered(self):
+        if self.start > self.end:
+            raise ValueError("Start date must be on or before end date")
+        return self
 
 
 def production_metrics(rows: list[ProductionRecord]) -> dict[str, Any]:
@@ -446,3 +466,82 @@ def export_production_analytics(start: date | None = None, end: date | None = No
         writer.writerow([item["production_date"], safe_csv_text(item["line_name"]), safe_csv_text(item["shift_name"]), safe_csv_text(item["product_name"]), item["planned_minutes"], item["downtime_minutes"], safe_csv_text(item["downtime_reason"]), item["total_units"], item["rejected_units"], item["good_units"], item["ideal_cycle_seconds"], item["availability_pct"], item["performance_pct"], item["quality_pct"], item["oee_pct"], item["is_sample"]])
     filename = f"industrialai-production-{source}-{start_date}-to-{end_date}.csv"
     return Response(content=output.getvalue(), media_type="text/csv; charset=utf-8", headers={"Content-Disposition": f'attachment; filename="{filename}"'})
+
+@app.get("/api/advisor/assessment", tags=["Digital Consulting"])
+def get_advisor_assessment(
+    start: date | None = None,
+    end: date | None = None,
+    source: Literal["entered", "sample"] = "entered",
+    line_name: str | None = None,
+    product_name: str | None = None,
+    db: Session = Depends(get_db),
+):
+    """Apply a transparent rule to the exact Stage 5 scope and return report context."""
+    end_date = end or date.today()
+    start_date = start or (end_date - timedelta(days=29))
+    if start_date > end_date:
+        raise HTTPException(422, "Start date must be on or before end date")
+    stmt = select(ProductionRecord).where(
+        ProductionRecord.production_date >= start_date,
+        ProductionRecord.production_date <= end_date,
+        ProductionRecord.is_sample.is_(source == "sample"),
+    )
+    if line_name:
+        stmt = stmt.where(ProductionRecord.line_name == line_name)
+    if product_name:
+        stmt = stmt.where(ProductionRecord.product_name == product_name)
+    rows = db.scalars(stmt.order_by(ProductionRecord.production_date, ProductionRecord.id)).all()
+    totals = production_metrics(rows)
+    source_label = "synthetic demo data" if source == "sample" else "manually entered Stage 5 records"
+    export_query = f"source={source}&start={start_date}&end={end_date}"
+    if line_name:
+        export_query += f"&line_name={line_name}"
+    if product_name:
+        export_query += f"&product_name={product_name}"
+    snapshot = {
+        "start_date": start_date,
+        "end_date": end_date,
+        "source": source,
+        "data_source": source_label,
+        "demo_data": source == "sample" or (len(rows) == 1 and rows[0].production_date == date(2026, 12, 18)
+            and rows[0].line_name == "Test Bottle Line" and rows[0].shift_name == "Day"
+            and rows[0].product_name == "500 mL PET Bottle" and rows[0].planned_minutes == 60
+            and rows[0].downtime_minutes == 10 and rows[0].downtime_reason == "Equipment fault"
+            and rows[0].total_units == 100 and rows[0].rejected_units == 20 and rows[0].ideal_cycle_seconds == 30),
+        "max_recoverable_minutes": round(max((row.downtime_minutes for row in rows if row.downtime_reason.strip().casefold() == "equipment fault"), default=0), 2),
+        "record_count": len(rows),
+        "line_name": line_name,
+        "product_name": product_name,
+        "totals": totals,
+        "recent_records": [production_record_out(row) for row in rows[-100:][::-1]],
+        "source_summary_url": f"/api/analytics/production/export.csv?{export_query}",
+    }
+    return {
+        "snapshot": snapshot,
+        "recommendation": build_recommendation({**snapshot, "recent_records": [production_record_out(row) for row in rows]}),
+        "assessment": ASSESSMENT,
+    }
+
+@app.post("/api/advisor/roi", tags=["Digital Consulting"])
+def get_roi_scenarios(payload: ROIInput, db: Session = Depends(get_db)):
+    stmt = select(ProductionRecord).where(
+        ProductionRecord.production_date >= payload.start,
+        ProductionRecord.production_date <= payload.end,
+        ProductionRecord.is_sample.is_(payload.source == "sample"),
+    )
+    if payload.line_name:
+        stmt = stmt.where(ProductionRecord.line_name == payload.line_name)
+    if payload.product_name:
+        stmt = stmt.where(ProductionRecord.product_name == payload.product_name)
+    rows = db.scalars(stmt).all()
+    maximum_recoverable = max(
+        (row.downtime_minutes for row in rows if row.downtime_reason.strip().casefold() == "equipment fault"),
+        default=0,
+    )
+    if maximum_recoverable <= 0:
+        raise HTTPException(422, "The selected evidence has no recorded Equipment fault minutes to bound a savings scenario")
+    if payload.recovered_minutes_per_shift > maximum_recoverable:
+        raise HTTPException(422, "Recovered minutes cannot exceed the largest matching per-shift Equipment fault loss")
+    assumptions = payload.model_dump(exclude={"start", "end", "source", "line_name", "product_name"})
+    assumptions["maximum_recoverable_minutes"] = maximum_recoverable
+    return calculate_roi(assumptions)

@@ -31,7 +31,11 @@ type ProductionAnalytics = {
   downtime_reasons: { reason: string; minutes: number; records: number }[];
   highlights: string[]; recent_records: ProductionRecord[]; metric_notes: string[]
 }
-type Page = 'quality' | 'maintenance' | 'history' | 'analytics'
+type AdvisorAssessment = { area: string; known: string; unknown: string; verify: string; ask: string }
+type AdvisorRecommendation = { status: 'matched' | 'insufficient_data' | 'no_rule'; title: string; observation: string; evidence: string[]; limitation: string; next_action: string; owner: string; follow_up_kpi: string; record_refs: (number | null)[] }
+type AdvisorData = { snapshot: { start_date: string; end_date: string; source: 'entered' | 'sample'; data_source: string; demo_data: boolean; max_recoverable_minutes: number; record_count: number; line_name: string | null; product_name: string | null; totals: ProductionTotals; recent_records: ProductionRecord[]; source_summary_url: string }; recommendation: AdvisorRecommendation; assessment: AdvisorAssessment[] }
+type ROIScenarios = { assumptions: Record<string, number>; scenarios: { label: string; recovered_minutes_per_shift: number; gross_monthly_benefit: number; net_monthly_benefit: number; payback_months: number | null; simple_first_year_roi_pct: number | null }[]; note: string }
+type Page = 'quality' | 'maintenance' | 'history' | 'analytics' | 'advisor'
 const API = ''
 const sensorFields = [
   { key: 'air_temperature_k', label: 'Air temperature', unit: 'K', hint: 'Kelvin' },
@@ -92,18 +96,20 @@ function App() {
         <button className={page === 'maintenance' ? 'nav-item active' : 'nav-item'} onClick={() => setPage('maintenance')}><Icon name="maintenance"/><span>Predictive maintenance</span></button>
         <button className={page === 'history' ? 'nav-item active' : 'nav-item'} onClick={() => { setPage('history'); void refreshHistory() }}><Icon name="history"/><span>Review history</span>{pending > 0 && <b className="nav-count">{pending}</b>}</button>
         <button className={page === 'analytics' ? 'nav-item active' : 'nav-item'} onClick={() => setPage('analytics')}><Icon name="analytics"/><span>Business intelligence</span></button>
+        <button className={page === 'advisor' ? 'nav-item active' : 'nav-item'} onClick={() => setPage('advisor')}><Icon name="wrench"/><span>Digital advisor</span></button>
       </nav>
       <div className="sidebar-bottom"><div className="model-chip"><span className="pulse-dot"/> <div><b>Local models</b><small>Stage 2 + Stage 3</small></div><span className="online-dot" /></div><p>AI decisions support human review. They do not confirm defects or machine failures.</p></div>
     </aside>
     <main className="main">
-      <header className="topbar"><div><div className="crumb">INDUSTRIALAI <span>/</span> {page === 'quality' ? 'QUALITY INSPECTION' : page === 'maintenance' ? 'PREDICTIVE MAINTENANCE' : page === 'history' ? 'REVIEW HISTORY' : 'BUSINESS INTELLIGENCE'}</div><h1>{page === 'quality' ? 'Quality inspection' : page === 'maintenance' ? 'Predictive maintenance' : page === 'history' ? 'Review history' : 'Business intelligence'}</h1></div><div className="topbar-right"><span className={`api-state ${apiOnline ? '' : 'offline'}`}><i />{apiOnline ? 'API connected' : 'API unavailable'}</span><div className="avatar">SC</div></div></header>
+      <header className="topbar"><div><div className="crumb">INDUSTRIALAI <span>/</span> {page === 'quality' ? 'QUALITY INSPECTION' : page === 'maintenance' ? 'PREDICTIVE MAINTENANCE' : page === 'history' ? 'REVIEW HISTORY' : page === 'advisor' ? 'DIGITAL CONSULTING' : 'BUSINESS INTELLIGENCE'}</div><h1>{page === 'quality' ? 'Quality inspection' : page === 'maintenance' ? 'Predictive maintenance' : page === 'history' ? 'Review history' : page === 'advisor' ? 'Digital advisor' : 'Business intelligence'}</h1></div><div className="topbar-right"><span className={`api-state ${apiOnline ? '' : 'offline'}`}><i />{apiOnline ? 'API connected' : 'API unavailable'}</span><div className="avatar">SC</div></div></header>
       <div className="content">
         {page === 'quality' && <QualityScreen onRun={async () => { await refreshHistory() }} />}
         {page === 'maintenance' && <MaintenanceScreen onRun={async () => { await refreshHistory() }} />}
         {page === 'history' && <HistoryScreen runs={runs} loading={historyBusy} error={historyError} onRefresh={refreshHistory} onReview={async id => { await request<Run>(`/api/runs/${id}/review`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ review_status: 'reviewed' }) }); await refreshHistory() }} />}
         {page === 'analytics' && <AnalyticsScreen />}
+        {page === 'advisor' && <AdvisorScreen />}
       </div>
-      <footer className="footer"><span>INDUSTRIALAI · {page === 'analytics' ? 'STAGE 5' : 'STAGE 4'}</span><span>Prototype predictions require human confirmation</span></footer>
+      <footer className="footer"><span>INDUSTRIALAI · {page === 'analytics' ? 'STAGE 5' : page === 'advisor' ? 'STAGE 6' : 'STAGE 4'}</span><span>Recommendations support human review; no automatic machine changes</span></footer>
     </main>
   </div>
 }
@@ -277,6 +283,110 @@ function AnalyticsScreen() {
     </>}
   </div>
 }
+function AdvisorScreen() {
+  const [startDate, setStartDate] = useState(localDate())
+  const [endDate, setEndDate] = useState(localDate())
+  const [source, setSource] = useState<'entered' | 'sample'>('entered')
+  const [lineName, setLineName] = useState('Test Bottle Line')
+  const [productName, setProductName] = useState('500 mL PET Bottle')
+  const [data, setData] = useState<AdvisorData | null>(null)
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState('')
+  const [roi, setRoi] = useState({ recovered_minutes_per_shift: '5', comparable_shifts_per_month: '40', value_per_recovered_hour: '120', one_time_cost: '1000', monthly_running_cost: '50' })
+  const [roiResult, setRoiResult] = useState<ROIScenarios | null>(null)
+  const [roiBusy, setRoiBusy] = useState(false)
+  const [roiError, setRoiError] = useState('')
+
+  useEffect(() => {
+    let active = true
+    setLoading(true); setError(''); setData(null); setRoiResult(null); setRoiError('')
+    const query = new URLSearchParams({ source })
+    if (startDate) query.set('start', startDate)
+    if (endDate) query.set('end', endDate)
+    if (lineName.trim()) query.set('line_name', lineName.trim())
+    if (productName.trim()) query.set('product_name', productName.trim())
+    request<AdvisorData>(`/api/advisor/assessment?${query}`)
+      .then(result => { if (active) setData(result) })
+      .catch(e => { if (active) setError(e instanceof Error ? e.message : 'Could not load Stage 5 evidence') })
+      .finally(() => { if (active) setLoading(false) })
+    return () => { active = false }
+  }, [startDate, endDate, source, lineName, productName])
+
+  const recoverable = data?.snapshot.max_recoverable_minutes ?? 0
+  const roiValues = Object.values(roi).map(value => value.trim() === '' ? NaN : Number(value))
+  const roiValid = roiValues.every(Number.isFinite) && roiValues[0] > 0 && roiValues[1] > 0 && roiValues[2] >= 0 && roiValues[3] >= 0 && roiValues[4] >= 0 && roiValues[0] <= recoverable
+
+  async function calculateScenarios() {
+    setRoiError(''); setRoiResult(null)
+    if (!roiValid || !data || recoverable <= 0) {
+      setRoiError(recoverable <= 0 ? 'This evidence has no recorded Equipment fault minutes to bound a savings scenario.' : `Enter valid assumptions. Recovered minutes must be greater than zero and at most ${recoverable} minutes per shift.`)
+      return
+    }
+    setRoiBusy(true)
+    try {
+      const result = await request<ROIScenarios>('/api/advisor/roi', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ start: startDate, end: endDate, source, line_name: lineName.trim() || null, product_name: productName.trim() || null, recovered_minutes_per_shift: roiValues[0], comparable_shifts_per_month: roiValues[1], value_per_recovered_hour: roiValues[2], one_time_cost: roiValues[3], monthly_running_cost: roiValues[4] }) })
+      setRoiResult(result)
+    } catch (e) { setRoiError(e instanceof Error ? e.message : 'Could not calculate ROI') }
+    finally { setRoiBusy(false) }
+  }
+
+  const rec = data?.recommendation
+  const totals = data?.snapshot.totals
+  const query = new URLSearchParams({ source, start: startDate, end: endDate })
+  if (lineName.trim()) query.set('line_name', lineName.trim())
+  if (productName.trim()) query.set('product_name', productName.trim())
+  const exportUrl = `/api/analytics/production/export.csv?${query}`
+  return <div className="advisor-page">
+    <div className="advisor-intro"><div><span className="eyebrow">STAGE 6 · DIGITAL CONSULTING</span><p>Trace a Stage 5 shift to a checkable next step, estimated scenarios, and a pilot plan.</p></div><div className="advisor-tools"><span className={`manual-source ${data?.snapshot.demo_data ? 'demo-source' : ''}`}>{data?.snapshot.demo_data ? 'Demo data' : source === 'sample' ? 'Synthetic demo data' : 'Manual Stage 5 records'}</span><button className="secondary-button" type="button" onClick={() => window.print()}>Print consulting report</button></div></div>
+    <section className="card advisor-scope">
+      <div><b>Evidence scope</b><span>{data?.snapshot.data_source ?? 'Stage 5 production records'}</span></div>
+      <label>From<input type="date" value={startDate} max={endDate} onChange={e => setStartDate(e.target.value)} /></label>
+      <label>To<input type="date" value={endDate} min={startDate} onChange={e => setEndDate(e.target.value)} /></label>
+      <label>Source<select value={source} onChange={e => setSource(e.target.value as 'entered' | 'sample')}><option value="entered">Manual entries</option><option value="sample">Synthetic sample</option></select></label>
+      <label>Line<input value={lineName} onChange={e => setLineName(e.target.value)} placeholder="All lines" /></label>
+      <label>Product<input value={productName} onChange={e => setProductName(e.target.value)} placeholder="All products" /></label>
+      <a className="secondary-button" href={exportUrl} download>Source CSV</a>
+    </section>
+    {data?.snapshot.demo_data && <div className="message sample-message advisor-demo-banner"><b>Demo data.</b> This is a manually entered test fixture or synthetic example, not verified factory evidence. Recommendations are prompts to investigate, not diagnoses.</div>}
+    {error && <div role="alert" className="message error">{error}</div>}
+    {loading && <div className="card table-state"><span className="spinner" /> Loading Stage 5 evidence…</div>}
+    {!loading && data && <>
+      <section className="advisor-report" aria-label="Consulting report">
+        <div className="card advisor-summary">
+          <div className="section-head"><div><span className="eyebrow">EVIDENCE → RECOMMENDATION</span><h2>{rec?.title}</h2><p>{rec?.observation}</p></div><span className="advisor-record-count">{data.snapshot.record_count} {data.snapshot.record_count === 1 ? 'shift' : 'shifts'}</span></div>
+          {rec?.status === 'insufficient_data' ? <div className="advisor-empty">Not enough data for a recommendation. No previous recommendation or totals are carried into this scope.</div> : <>
+            <div className="advisor-kpis"><div><span>Availability</span><b>{percent(totals?.availability_pct ?? null)}</b></div><div><span>Performance</span><b>{percent(totals?.performance_pct ?? null)}</b></div><div><span>Quality</span><b>{percent(totals?.quality_pct ?? null)}</b></div><div><span>OEE</span><b>{percent(totals?.oee_pct ?? null)}</b></div><div><span>Run time</span><b>{totals?.run_minutes ?? 0} min</b></div><div><span>Rejects</span><b>{totals?.rejected_units ?? 0}</b></div></div>
+            <div className="advisor-evidence"><b>Evidence</b><ul>{rec?.evidence.map((item, index) => <li key={index}>{item}</li>)}</ul>{rec?.record_refs.length ? <span>Stage 5 record references: {rec.record_refs.map(id => id == null ? 'record' : `#${id}`).join(', ')}</span> : null}</div>
+            <div className="advisor-caveat"><b>Limitation</b><p>{rec?.limitation}</p></div>
+            {rec?.status === 'matched' && <div className="advisor-action"><div><span className="eyebrow">RECOMMENDED CHECK</span><p>{rec.next_action}</p></div><div><b>Owner</b><span>{rec.owner}</span></div><div><b>Follow-up KPI</b><span>{rec.follow_up_kpi}</span></div></div>}
+          </>}
+          <div className="advisor-source-foot">Source: Stage 5 {data.snapshot.source} records · {data.snapshot.start_date} to {data.snapshot.end_date} · {data.snapshot.line_name || 'all lines'} · {data.snapshot.product_name || 'all products'} · <a href={data.snapshot.source_summary_url}>source summary</a></div>
+        </div>
+        {rec?.status !== 'insufficient_data' && <section className="card advisor-ranked"><div className="section-head"><div><span className="eyebrow">PRIORITIZED NEXT STEPS</span><h2>Ranked actions</h2><p>Start with evidence checks before choosing or costing a fix.</p></div></div><ol><li><b>First to try · verify the stop evidence</b><span>{rec?.next_action}</span><small>Owner: {rec?.owner}</small></li><li><b>Then · decide whether a pilot is justified</b><span>Proceed only if comparable stop records verify a repeat issue; have maintenance approve one safe, line-specific change.</span><small>Owner: Maintenance lead</small></li><li><b>In parallel · classify quality rejects</b><span>Ask QA to classify the 20 rejected units independently. The single test shift does not show that the stop caused the rejects.</span><small>Owner: QA lead</small></li></ol></section>}
+        <section className="card advisor-assessment"><div className="section-head"><div><span className="eyebrow">SME PROCESS ASSESSMENT</span><h2>Questions to verify onsite</h2><p>No maturity score is inferred from this demo record.</p></div></div>
+          <div className="assessment-grid">{data.assessment.map(item => <article key={item.area}><h3>{item.area}</h3><dl><dt>Known</dt><dd>{item.known}</dd><dt>Unknown</dt><dd>{item.unknown}</dd><dt>Verify onsite</dt><dd>{item.verify}</dd><dt>Ask</dt><dd>{item.ask}</dd></dl></article>)}</div>
+        </section>
+        <section className="card advisor-roi"><div className="section-head"><div><span className="eyebrow">SCENARIO CALCULATOR</span><h2>Estimated savings assumptions</h2><p>These are editable assumptions, separate from the dashboard baseline. Agree hourly value with the factory; do not count both extra output and avoided cost for the same time.</p></div></div>
+          <div className="roi-fields">
+            <label>Recovered minutes per shift<input aria-label="Recovered minutes per shift" type="number" min="0.01" max={recoverable || undefined} step="any" value={roi.recovered_minutes_per_shift} onChange={e => { setRoi(v => ({ ...v, recovered_minutes_per_shift: e.target.value })); setRoiResult(null) }} /><small>Per-shift evidence ceiling: {recoverable} min</small></label>
+            <label>Comparable shifts per month<input aria-label="Comparable shifts per month" type="number" min="0.01" step="any" value={roi.comparable_shifts_per_month} onChange={e => { setRoi(v => ({ ...v, comparable_shifts_per_month: e.target.value })); setRoiResult(null) }} /></label>
+            <label>Value per recovered hour (€)<input aria-label="Value per recovered hour" type="number" min="0" step="any" value={roi.value_per_recovered_hour} onChange={e => { setRoi(v => ({ ...v, value_per_recovered_hour: e.target.value })); setRoiResult(null) }} /></label>
+            <label>One-time cost (€)<input aria-label="One-time cost" type="number" min="0" step="any" value={roi.one_time_cost} onChange={e => { setRoi(v => ({ ...v, one_time_cost: e.target.value })); setRoiResult(null) }} /></label>
+            <label>Monthly running cost (€)<input aria-label="Monthly running cost" type="number" min="0" step="any" value={roi.monthly_running_cost} onChange={e => { setRoi(v => ({ ...v, monthly_running_cost: e.target.value })); setRoiResult(null) }} /></label>
+          </div>
+          <button type="button" className="primary-button" onClick={() => void calculateScenarios()} disabled={roiBusy}>{roiBusy ? 'Calculating…' : 'Calculate ROI scenarios'}</button>
+          {roiError && <div role="alert" className="message error">{roiError}</div>}
+          {roiResult && <><div className="roi-table-wrap"><table className="roi-table"><thead><tr><th>Scenario</th><th>Minutes / shift</th><th>Gross / month</th><th>Net / month</th><th>Payback</th><th>Simple first-year ROI</th></tr></thead><tbody>{roiResult.scenarios.map(item => <tr key={item.label}><th>{item.label}</th><td>{item.recovered_minutes_per_shift}</td><td>€{item.gross_monthly_benefit.toFixed(2)}</td><td>€{item.net_monthly_benefit.toFixed(2)}</td><td>{item.payback_months == null ? 'No payback under these assumptions' : `${item.payback_months} months`}</td><td>{item.simple_first_year_roi_pct == null ? 'Not applicable' : `${item.simple_first_year_roi_pct}%`}</td></tr>)}</tbody></table></div><p className="roi-note">{roiResult.note} Gross = minutes × shifts ÷ 60 × €/hour. Net subtracts monthly running cost. Payback = one-time cost ÷ net; first-year ROI assumes 12 full months, before tax, discounting, or ramp-up.</p></>}
+        </section>
+        <section className="card advisor-pilot"><div className="section-head"><div><span className="eyebrow">PILOT PLAN</span><h2>Verify first, then test one fix</h2><p>Do not authorize a maintenance change from this test shift alone.</p></div></div>
+          <ol><li><b>Baseline · next 10 comparable shifts</b><span>Shift lead logs consistent stop times, reason, station and notes; maintenance lead compares work orders.</span><small>Owner: Shift lead + maintenance lead · KPI: fault minutes per comparable shift and reason-code completeness.</small></li><li><b>Choose and approve one pilot</b><span>Only after a repeat issue is verified, maintenance proposes one safe fix for one line.</span><small>Owner: Maintenance lead · agree a pilot window with the plant manager; validate one-time and running costs, safety review, and operational risks before starting.</small></li><li><b>Compare equivalent shifts</b><span>Plant manager compares before/after downtime, availability and rejects for like-for-like shifts.</span><small>Decision: expand only if downtime improves, quality and safety do not worsen, and measured benefit supports cost; otherwise revise or stop.</small></li></ol>
+          <p className="advisor-limit">Limitations: one test shift does not establish a trend, root cause, causal link to rejects, or achievable savings. The calculator is an assumption-based illustration, not a quotation or commitment.</p>
+        </section>
+      </section>
+    </>}
+  </div>
+}
+
 function HistoryScreen({ runs, loading, error, onRefresh, onReview }: { runs:Run[]; loading:boolean; error:string; onRefresh:()=>Promise<void>; onReview:(id:number)=>Promise<void> }) {
   const [filter,setFilter] = useState<'all'|'quality'|'maintenance'>('all'), [reviewing,setReviewing] = useState<number|null>(null)
   const visible = runs.filter(r=>filter==='all'||r.kind===filter)
