@@ -1,0 +1,57 @@
+services:
+  db:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:?Set POSTGRES_DB in .env}
+      POSTGRES_USER: ${POSTGRES_USER:?Set POSTGRES_USER in .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    volumes:
+      - postgres_data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  api:
+    build:
+      context: .
+      dockerfile: stage4_app/backend/Dockerfile
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:?Set POSTGRES_USER in .env}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@db:5432/${POSTGRES_DB:?Set POSTGRES_DB in .env}
+      BOTTLE_MODEL_PATH: /models/bottle.pt
+      MAINTENANCE_MODEL_PATH: /models/maintenance.joblib
+      UPLOAD_DIR: /runtime/uploads
+      YOLO_CONFIG_DIR: /tmp/ultralytics
+    volumes:
+      - "${BOTTLE_MODEL_FILE:?Set BOTTLE_MODEL_FILE in .env}:/models/bottle.pt:ro"
+      - "${MAINTENANCE_MODEL_FILE:?Set MAINTENANCE_MODEL_FILE in .env}:/models/maintenance.joblib:ro"
+      - uploaded_images:/runtime/uploads
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:18000:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 90s
+    restart: unless-stopped
+
+  web:
+    build:
+      context: .
+      dockerfile: stage4_app/frontend/Dockerfile
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:18080:8080"
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
+  uploaded_images:

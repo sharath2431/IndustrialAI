@@ -111,7 +111,7 @@ The annotated image is saved under `runs/detect/runs/demo/`.
 
 ## Next stages
 
-Stage 2 added the saved bottle detector and Stage 3 added the AI4I 2020 maintenance baseline. Stage 4 connects both models to a local web app with human review history. Stage 5 has started with manually entered shift records and a production analytics dashboard; its data integrations and broader reporting remain future work. Stage 6 consulting and ROI, and Stage 7 final testing and deployment, remain future work.
+Stages 2 and 3 added the bottle detector and AI4I 2020 maintenance baseline. Stage 4 connects both models to a local web app with human review history. Stage 5 adds manually entered shift records and production analytics. Stage 6 adds an evidence-based consulting flow. Stage 7 local build and browser acceptance checks have passed; this validates a local prototype deployment, not production readiness.
 
 The Stage 1 planning brief targets a bottle/packaging SME as a **user-selected research hypothesis**, not a validated customer segment. See [`docs/phase1-research-plan.md`](docs/phase1-research-plan.md) for user roles, interview questions, assumptions, and exit criteria. No customer interviews have been completed or represented as research findings.
 
@@ -195,4 +195,24 @@ The printable in-app consulting report uses the same filtered evidence and calcu
 
 For isolated Stage 6 browser work, `stage4_app/frontend/vite.stage6.config.ts` serves the UI on `127.0.0.1:5175` and proxies to the backend on port `8002`. Start FastAPI with `DATABASE_URL` pointed at a dedicated local test database so the Stage 5 database stays separate.
 
-For isolated Stage 6 browser work, `stage4_app/frontend/vite.stage6.config.ts` serves the UI on `127.0.0.1:5175` and proxies to the backend on port `8002`. Start FastAPI with `DATABASE_URL` pointed at a dedicated local test database so the Stage 5 database stays separate.
+## Stage 7 — Final checks and local deployment (local acceptance passed)
+
+Stage 7 begins with a localhost-only Docker Compose deployment and disposable cross-stage regression checks. Compose binds the web/API ports to loopback, uses a named PostgreSQL volume, and requires model files already present locally; model weights are excluded from the build context and Git. The app creates or compatibly updates its schema at startup. This prototype does not yet include authenticated users, TLS, backups, or production hosting configuration. Never reuse a production database or credentials for this local stack.
+
+To prepare a fresh local stack, copy `.env.example` to `.env`, replace `POSTGRES_PASSWORD` with a new 64-character hexadecimal secret, and verify both model paths point to the intended local model files. Start and inspect it with:
+
+```sh
+docker compose config
+docker compose up --build -d
+docker compose ps
+```
+
+Open the UI at `http://127.0.0.1:18080`; API health is available at `http://127.0.0.1:18000/health`. These loopback ports avoid colliding with the Stage 4/6 development services. To stop it, use `docker compose down`; `docker compose down -v` also deletes its dedicated Compose database and upload volumes.
+
+The cross-stage regression suite uses an in-memory SQLite database and deterministic model stubs, so it does not connect to PostgreSQL, alter saved production data, or retrain models:
+
+```sh
+.venv/bin/python -m unittest discover -s tests -v
+```
+
+The local Compose build, fresh-database startup, model loading, API health, manual shift checks, and browser smoke checks passed on 2026-12-18. See [`docs/evidence/stage7-check.md`](docs/evidence/stage7-check.md). This completes the local prototype acceptance slice; authenticated access, TLS, backups, monitoring, and production hosting still need separate design and verification before any real factory deployment.

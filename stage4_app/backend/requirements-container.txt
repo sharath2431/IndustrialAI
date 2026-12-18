@@ -1,0 +1,3 @@
+# Web backend and Stage 2 / Stage 3 CPU inference dependencies for the container.
+-r /app/requirements.txt
+-r /app/stage4_app/backend/requirements.txt

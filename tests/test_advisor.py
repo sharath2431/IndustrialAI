@@ -69,6 +69,7 @@ class ROITests(unittest.TestCase):
         self.assertEqual((low["gross_monthly_benefit"], low["net_monthly_benefit"], low["payback_months"]), (160, 110, 9.1))
         self.assertEqual((base["gross_monthly_benefit"], base["net_monthly_benefit"], base["payback_months"], base["simple_first_year_roi_pct"]), (400, 350, 2.9, 320))
         self.assertEqual((high["gross_monthly_benefit"], high["net_monthly_benefit"], high["payback_months"]), (640, 590, 1.7))
+        self.assertEqual(high["simple_first_year_roi_pct"], 608)
 
     def test_nonpositive_net_has_no_payback(self):
         result = calculate_roi({
