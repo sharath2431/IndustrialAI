@@ -1,0 +1,62 @@
+{
+  "dataset": "AI4I 2020 Predictive Maintenance Dataset (synthetic; UCI id 601)",
+  "source": "https://doi.org/10.24432/C5HS5C",
+  "license": "CC BY 4.0",
+  "split": "Chronological by UDI: first 60% train, next 20% validation, final 20% test",
+  "features": [
+    "Type",
+    "Air temperature [K]",
+    "Process temperature [K]",
+    "Rotational speed [rpm]",
+    "Torque [Nm]",
+    "Tool wear [min]"
+  ],
+  "excluded_columns": [
+    "HDF",
+    "Machine failure",
+    "OSF",
+    "PWF",
+    "Product ID",
+    "RNF",
+    "TWF",
+    "UDI"
+  ],
+  "model": "RandomForestClassifier(n_estimators=400,max_depth=8,min_samples_leaf=3,class_weight=balanced_subsample,random_state=42)",
+  "threshold_selection": "Maximize F1 on validation set; tie-break toward higher threshold",
+  "failure_prevalence": {
+    "train": 0.0425,
+    "validation": 0.0225,
+    "test": 0.0195
+  },
+  "validation": {
+    "rows": 2000,
+    "failures": 45,
+    "non_failures": 1955,
+    "threshold": 0.42853530125009315,
+    "true_positives": 33,
+    "false_positives": 32,
+    "false_negatives": 12,
+    "true_negatives": 1923,
+    "precision": 0.5076923076923077,
+    "recall": 0.7333333333333333,
+    "f1": 0.6,
+    "pr_auc": 0.5101669065756241,
+    "roc_auc": 0.9601477692526283
+  },
+  "test": {
+    "rows": 2000,
+    "failures": 39,
+    "non_failures": 1961,
+    "threshold": 0.42853530125009315,
+    "true_positives": 27,
+    "false_positives": 23,
+    "false_negatives": 12,
+    "true_negatives": 1938,
+    "precision": 0.54,
+    "recall": 0.6923076923076923,
+    "f1": 0.6067415730337079,
+    "pr_auc": 0.6919098180229375,
+    "roc_auc": 0.9553210685286156
+  },
+  "warning": "Synthetic benchmark results are not evidence of real machine reliability. This model predicts a failure label for individual rows, not time-to-failure or a calibrated real-world maintenance probability."
+}

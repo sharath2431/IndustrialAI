@@ -1,0 +1,38 @@
+{
+  "model": "runs/detect/runs/bottle_v1/weights/best.pt",
+  "confidence_threshold": 0.15831078588962555,
+  "threshold_selection": "maximum image-level F1 on validation set; tie broken toward higher confidence",
+  "validation": {
+    "images": 58,
+    "image_level": {
+      "tp": 11,
+      "fp": 0,
+      "fn": 1,
+      "tn": 46,
+      "precision": 1.0,
+      "recall": 0.9166666666666666,
+      "f1": 0.9565217391304348
+    }
+  },
+  "test": {
+    "images": 58,
+    "image_level": {
+      "tp": 9,
+      "fp": 0,
+      "fn": 3,
+      "tn": 46,
+      "precision": 1.0,
+      "recall": 0.75,
+      "f1": 0.8571428571428571
+    },
+    "box_level_iou_0_5": {
+      "iou_threshold": 0.5,
+      "tp": 6,
+      "fp": 10,
+      "fn": 6,
+      "precision": 0.375,
+      "recall": 0.5,
+      "f1": 0.42857142857142855
+    }
+  }
+}

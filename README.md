@@ -1,0 +1,186 @@
+# IndustrialAI: Bottle Defect Detector
+
+IndustrialAI is being built in focused modules. Part 1 is a bottle defect-detection student demo; Part 2 is an offline predictive-maintenance baseline using AI4I 2020. Both are prototypes, not production systems.
+
+- [Part 1: AI quality inspection](examples/results.md)
+- [Part 2: Predictive maintenance](predictive_maintenance/README.md) — chronological AI4I failure model, held-out evaluation and interactive command-line scorer
+
+## Part 1 — AI Quality Inspection
+
+A repeatable student demo that trains an object detector to box visible defects in bottle photos. It includes good bottles so false alarms can be measured. It is not a production inspection system.
+
+## Scope
+
+- MVTec AD bottle category only
+- Convert ground-truth pixel masks to YOLO detection boxes
+- Fixed, seeded train/validation/test image splits
+- Train a small Ultralytics YOLO baseline and predict on the held-out test images
+- Record false alarms on good bottles, missed defects and box quality
+
+## Data and licence
+
+Download MVTec AD from its official source and follow its CC BY-NC-SA 4.0 terms. Credit MVTec. Do not commit the dataset to GitHub or use it for a commercial pilot. Check the dataset and model licences before publishing weights or images. A results table and your own labelled diagram are safer README visuals.
+
+Expected extracted structure: `mvtec_anomaly_detection/bottle/{train/good,test/good,test/<defect>,ground_truth/<defect>}`.
+
+## Local setup (Apple Silicon Mac)
+
+Use Python 3.11 (recommended) and VS Code. This project uses a virtual environment so packages stay inside the project. Training on an M1 with 8 GB memory is suitable for a small baseline, but will be slower than a supported GPU runtime; close memory-heavy apps and begin with 2 epochs. PyTorch's MPS support can vary by package/model, so the first run can use CPU for reliability.
+
+```bash
+cd /path/to/industrialai-stage1
+python3.11 -m venv .venv
+source .venv/bin/activate
+python -m pip install --upgrade pip
+python -m pip install -r requirements.txt
+python --version
+```
+
+If `python3.11` is unavailable, install Python 3.11 from python.org or Homebrew, then reopen Terminal. The system Python 3.9 is too old for this recommended environment.
+
+## Prepare data
+
+Keep the original archive outside the repo. After extraction, run from the project directory:
+
+```bash
+python scripts/prepare_data.py --mvtec-root /path/to/mvtec_anomaly_detection --seed 42
+```
+
+This creates `data/yolo/` and CSV manifests in `splits/`. Each original image is assigned to one split. Label files are written for good images as empty files. Generate a reproducible visual audit before training:
+
+```bash
+python scripts/preview_labels.py --split train --count 10
+```
+
+Open the saved files in `examples/label_review/` and confirm each box is tight and correctly placed. Repeat with `--split val` and `--split test` if useful.
+
+Edit `data.yaml` and replace its placeholder with the full path to this project's `data/yolo` directory.
+
+## Train and predict
+
+First catch setup problems with a short run:
+
+```bash
+yolo detect train model=yolo26n.pt data=data.yaml epochs=2 imgsz=640 batch=4 device=cpu project=runs name=bottle_smoke seed=42
+```
+
+Then use a fresh run name for the baseline (M1 CPU may take a while):
+
+```bash
+yolo detect train model=yolo26n.pt data=data.yaml epochs=20 imgsz=640 batch=4 device=cpu project=runs name=bottle_v1 seed=42
+yolo detect predict model=runs/bottle_v1/weights/best.pt source=data/yolo/images/test conf=0.25 save=True project=runs name=bottle_test_v1
+```
+
+If your installed Ultralytics version does not recognize `yolo26n.pt`, use a supported small detection checkpoint documented by the installed version and record its exact name and package version in the results. Do not silently compare it with another model.
+
+## Evaluation and honest reporting
+
+Choose the confidence threshold using validation data only, then freeze it before evaluating the test set. Object detection mAP alone does not tell the whole story. Record test counts, defective images flagged/missed, good images falsely flagged, and whether predicted boxes cover the visible defect. Save a few successes and failures, subject to licence limits. Never tune against the test set.
+
+| Model/run | Threshold | Test good | Good false alarms | Test defective | Defects missed | Notes on box quality |
+|---|---:|---:|---:|---:|---:|---|
+| TBD | TBD | TBD | TBD | TBD | TBD | TBD |
+
+A human inspector must review alerts. This demo is not validated for factory use and must not control a production line.
+
+## Project layout
+
+```text
+scripts/prepare_data.py   mask conversion and reproducible split preparation
+scripts/preview_labels.py visual audit of converted bounding boxes
+scripts/evaluate.py      select threshold on validation; evaluate held-out test
+scripts/demo.py          save annotated predictions for one image
+splits/                   image IDs and categories for each split (no images)
+data.yaml                 YOLO dataset configuration
+data/                     generated dataset; ignored by Git
+runs/                     generated training runs; ignored by Git
+examples/                 results and approved demo materials
+```
+
+## Current baseline results
+
+The 20-epoch CPU baseline completed on the bottle split. `scripts/evaluate.py` chooses the confidence threshold by maximum image-level F1 on validation, then evaluates the frozen threshold on the held-out test split. The selected threshold was 0.1583. Test image-level results: 9/12 defective images flagged, 3 missed, and 0/46 good images falsely flagged. At box IoU >= 0.50, test precision was 0.375 and recall was 0.500, so localization remains weak. This is a student demo, not production-ready; inspectors must review every alert. Full metrics and limitations are in [`examples/results.md`](examples/results.md).
+
+## Run the demo on one image
+
+```bash
+.venv/bin/python scripts/demo.py data/yolo/images/test/test__broken_large__004.png --confidence 0.1583
+```
+
+The annotated image is saved under `runs/detect/runs/demo/`.
+
+## Next stages
+
+Stage 2 added the saved bottle detector and Stage 3 added the AI4I 2020 maintenance baseline. Stage 4 connects both models to a local web app with human review history. Stage 5 has started with manually entered shift records and a production analytics dashboard; its data integrations and broader reporting remain future work. Stage 6 consulting and ROI, and Stage 7 final testing and deployment, remain future work.
+
+The Stage 1 planning brief targets a bottle/packaging SME as a **user-selected research hypothesis**, not a validated customer segment. See [`docs/phase1-research-plan.md`](docs/phase1-research-plan.md) for user roles, interview questions, assumptions, and exit criteria. No customer interviews have been completed or represented as research findings.
+
+## Stage 4 — Local full-stack review app
+
+This stage runs the existing Stage 2 YOLO bottle detector and Stage 3 AI4I random-forest model through a local FastAPI service, saves each prediction in PostgreSQL, and provides React screens for quality inspection, maintenance screening, and review history. The detector threshold remains `0.15831078588962555`; the maintenance threshold remains the validation-selected `0.42853530125009315`. The app labels outputs as predictions that need human review. They are not confirmed defects, failures, or real-world failure probabilities.
+
+### Requirements and model files
+
+- Python 3.11 and the existing project `.venv`, with packages from both `requirements.txt` and `stage4_app/backend/requirements.txt`.
+- PostgreSQL 17 or 18. On macOS, install [Postgres.app](https://postgresapp.com/) in `/Applications`, or keep the local ignored copy under `stage4_app/tools/Postgres.app`.
+- Node.js 20.19+ or 22.12+ and pnpm 10+. Install Node from [nodejs.org](https://nodejs.org/) if needed, then enable pnpm with `corepack enable`. `stage4_app/frontend/package.json` and `pnpm-lock.yaml` pin the app dependencies; install them with `pnpm install --frozen-lockfile`.
+- Keep the trained model files in their existing locations:
+  - Bottle model: `runs/detect/runs/bottle_v1/weights/best.pt`
+  - Maintenance model: `predictive_maintenance/models/ai4i_random_forest.joblib`
+  - Saved thresholds: `examples/evaluation.json` and `predictive_maintenance/results/baseline_metrics.json`
+
+The API also accepts `BOTTLE_MODEL_PATH`, `MAINTENANCE_MODEL_PATH`, `DATABASE_URL`, and `UPLOAD_DIR` environment overrides. Do not put database passwords, API keys, or other secrets in Git. Dataset files, trained weights, uploads, local PostgreSQL data, and the local Postgres.app copy are ignored by Git.
+
+### Start locally on macOS
+
+Open three VS Code terminal tabs from the project root (`industrialai-stage1`). The first script initializes a local database the first time and starts PostgreSQL on `127.0.0.1:5432`:
+
+```bash
+bash stage4_app/scripts/start_postgres.sh
+```
+
+In the second terminal, start FastAPI. It loads the saved models and creates the history table on startup:
+
+```bash
+source .venv/bin/activate
+python -m pip install -r requirements.txt -r stage4_app/backend/requirements.txt
+uvicorn app.main:app --app-dir stage4_app/backend --host 127.0.0.1 --port 8000
+```
+
+Open `http://127.0.0.1:8000/docs` to inspect and manually try the API endpoints. FastAPI creates the prediction-history and production-record tables on startup. In the third terminal, install the JavaScript packages once and start React:
+
+```bash
+cd stage4_app/frontend
+pnpm install --frozen-lockfile
+pnpm dev --host 127.0.0.1
+```
+
+Open `http://127.0.0.1:5173`. Vite forwards the local API and image requests to FastAPI. Stop the Python and React processes with Control+C. Stop PostgreSQL when it is no longer needed:
+
+```bash
+bash stage4_app/scripts/stop_postgres.sh
+```
+
+### Screens and saved review flow
+
+- **Quality inspection:** upload JPG, PNG, or WebP up to 12 MB. The saved YOLO model returns defect boxes and confidence; the screen draws the boxes over the uploaded image.
+- **Predictive maintenance:** enter product type (`L`, `M`, or `H`), air and process temperatures in K, rotational speed in rpm, torque in Nm, and tool wear in minutes. The exact Stage 3 feature order and validation threshold are reused.
+- **Review history:** list both kinds of predictions, filter by model, see saved input and outcome, and mark a pending run as reviewed. Uploaded bottle images remain available through their prediction history record.
+
+Every accepted prediction stores its timestamp, inputs or image reference, model result, and pending review status in PostgreSQL. Rejected files and incomplete sensor forms are not stored. Marking a result reviewed only records that a person checked it; the app does not record whether the person confirmed a defect or failure.
+
+### Stage 4 verification record
+
+The saved good bottle `data/yolo/images/test/test__good__000.png` returned **No defect detected** in FastAPI `/docs`. The known broken bottle `data/yolo/images/test/test__broken_large__004.png` returned a possible defect at **38.3% confidence** with a bounding box, using the existing 0.1583 threshold. Two sensor examples returned opposite outputs using the existing 0.4285 threshold: `M, 300.8 K, 312.0 K, 1274 rpm, 67.3 Nm, 159 min` scored **0.5582** and was flagged; `M, 300.8 K, 312.0 K, 1443 rpm, 53.3 Nm, 151 min` scored **0.0636** and was below threshold. Both matched the saved offline model.
+
+Browser verification is complete. Both bottle examples and both opposite sensor examples matched their saved offline model outputs. A non-image upload showed an error and added no history row; an empty sensor form listed missing readings and added no row. The defective bottle run was marked reviewed, then FastAPI was restarted; it still appeared as reviewed from PostgreSQL afterward. This local app is not a production-qualified safety system.
+
+## Stage 5 — Business intelligence (initial slice)
+
+The local dashboard now has a **Business intelligence** screen for manually entered shift results. It captures production date, line/machine, shift, product/SKU, planned production minutes (excluding planned breaks), unplanned downtime and its reason, total and rejected units, and ideal cycle seconds per unit. The API stores these in a new `production_records` table without changing existing prediction history. Duplicate line/date/shift/product entries are rejected. The reporting period defaults to the latest 30 days and can be changed in the screen.
+
+The screen summarizes output, rejects, downtime by reason, availability, performance, quality, and OEE, with daily trends, line/product comparisons, descriptive highlights, recent shift records, and CSV export. The API endpoints are `POST /api/production/records`, `GET /api/production/records`, `GET /api/analytics/production`, and `GET /api/analytics/production/export.csv`. OEE uses `availability × performance × quality`; the metric definitions are returned by the analytics endpoint. Performance above 100% is shown and flagged as a likely cycle-time or data-entry issue instead of silently capped. CSV text fields are escaped to reduce spreadsheet formula injection risk.
+
+A **Load sample data** button imports 84 invented shifts from `stage4_app/sample_data/production_shifts.csv`; these are synthetic demo data, not records from a real factory. The sample is visibly marked and filterable separately from manually entered records. The default report excludes sample rows. The API import endpoint is `POST /api/production/sample-data` and is idempotent. Manually entered values are operator-provided and are not independently verified or automatically collected from factory equipment. Keep synthetic demo data separate from real factory records and do not use demo values for operational decisions. This remains a local prototype without machine/ERP integration or user authentication.
+
+This is a local Stage 5 prototype, not a connected factory data pipeline. Real shift values must be entered manually and reports only describe the selected records. AI inspection alerts are model predictions, not confirmed defects, and are not counted as production rejects. ERP/MES imports, customer-validated metric definitions, role-specific access, and broader BI work remain. The local app should stay bound to loopback; authentication and deployment hardening belong to Stage 7.

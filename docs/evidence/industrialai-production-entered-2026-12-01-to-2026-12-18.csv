@@ -1,0 +1,2 @@
+date,line,shift,product,planned_minutes,downtime_minutes,downtime_reason,total_units,rejected_units,good_units,ideal_cycle_seconds,availability_pct,performance_pct,quality_pct,oee_pct,is_sample
+2026-12-18,Test Bottle Line,Day,500 mL PET Bottle,60.0,10.0,Equipment fault,100,20,80,30.0,83.33,100.0,80.0,66.67,False

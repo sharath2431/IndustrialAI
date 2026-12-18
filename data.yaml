@@ -1,0 +1,7 @@
+# MVTec-generated YOLO dataset
+path: /Users/sharath/Documents/Codex/2026-12-17/ca/outputs/industrialai-stage1/data/yolo
+train: images/train
+val: images/val
+test: images/test
+names:
+  0: defect
